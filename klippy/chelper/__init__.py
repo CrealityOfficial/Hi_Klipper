@@ -21,12 +21,12 @@ SOURCE_FILES = [
     'pollreactor.c', 'msgblock.c', 'trdispatch.c',
     'kin_cartesian.c', 'kin_corexy.c', 'kin_corexz.c', 'kin_delta.c',
     'kin_deltesian.c', 'kin_polar.c', 'kin_rotary_delta.c', 'kin_winch.c',
-    'kin_extruder.c', 'kin_shaper.c',
+    'kin_extruder.c', 'kin_shaper.c', 'serial_485_queue.c', 'msgblock_485.c', 'filament_change.c',
 ]
 DEST_LIB = "c_helper.so"
 OTHER_FILES = [
     'list.h', 'serialqueue.h', 'stepcompress.h', 'itersolve.h', 'pyhelper.h',
-    'trapq.h', 'pollreactor.h', 'msgblock.h'
+    'trapq.h', 'pollreactor.h', 'msgblock.h', 'serial_485_queue.h', 'msgblock_485.h',
 ]
 
 defs_stepcompress = """
@@ -206,12 +206,80 @@ defs_std = """
     void free(void*);
 """
 
+defs_shaper_calibrate_c = """
+    #define MAX_SHAPERS 6
+    struct str_vector_map 
+    {
+        char* str;
+        double* psd;
+    };
+
+    struct CalibrationData {
+        double *freq_bins;
+        double *psd_sum;
+        double *psd_x;
+        double *psd_y;
+        double *psd_z;
+        int size; 
+        double* _psd_list[4];
+        struct str_vector_map _psd_map[4];
+        int data_sets;
+    };
+
+    struct CalibrationResult 
+    {
+        char* name;
+        double freq;
+        double* vals;
+        int size;
+        double vibrs;
+        double smoothing;
+        double score;
+        double max_accel;
+    };
+    struct CalibrationResults {
+        struct CalibrationResult best_shaper;
+        struct CalibrationResult all_shapers[MAX_SHAPERS];
+        int all_shapers_size;
+    };
+    void resonance_tester_print_test(char* str);
+    int shaper_calibrate_test(double max_smoothing, char* output_name, char *input_file, char* _output_file);
+    struct CalibrationData process_accelerometer_data(double** raw_data, size_t rows, size_t cols);
+    void add_data(struct CalibrationData *this, struct CalibrationData *other);
+    void normalize_to_frequencies(struct CalibrationData* data);
+    struct CalibrationResults find_best_shaper(struct CalibrationData *calibration_data, double max_smoothing);
+    void free_calibration_data(struct CalibrationData* data);
+    void free_calibrationresults(struct CalibrationResults* results);
+    void save_calibration_data(const char* output, const struct CalibrationData* calibration_data);
+    void save_calibration_res(const char* output_file, const char* name, const struct CalibrationData* calibration_data, struct CalibrationResults* calib_res);
+"""
+defs_serial_485_queue = """
+    #define BUFFER_MAX 512
+    struct pull_message {
+        int len;
+        uint8_t msg[BUFFER_MAX];
+    };
+    void serial_485_queue_send(struct serial_485_queue *sq, uint8_t *msg, int len);
+    void serial_485_queue_pull(struct serial_485_queue *sq, struct pull_message *pqm);
+    void serial_485_queue_get_stats(struct serial_485_queue *sq, char *buf, int len);
+    struct serial_485_queue * serial_485_queue_alloc(int serial_fd, char serial_fd_type);
+    void serial_485_queue_free(struct serial_485_queue *sq);
+    void serial_485_queue_exit(struct serial_485_queue *sq);
+"""
+
+defs_filament_change = """
+    typedef struct {
+        uint8_t r, g, b;
+    } rgb_t;
+    int get_flushing_volume(const rgb_t source, const rgb_t target);
+"""
 defs_all = [
     defs_pyhelper, defs_serialqueue, defs_std, defs_stepcompress,
     defs_itersolve, defs_trapq, defs_trdispatch,
     defs_kin_cartesian, defs_kin_corexy, defs_kin_corexz, defs_kin_delta,
     defs_kin_deltesian, defs_kin_polar, defs_kin_rotary_delta, defs_kin_winch,
     defs_kin_extruder, defs_kin_shaper,
+    defs_shaper_calibrate_c, defs_serial_485_queue, defs_filament_change,
 ]
 
 # Update filenames to an absolute path
@@ -250,13 +318,16 @@ def do_build_code(cmd):
         logging.error(msg)
         raise Exception(msg)
 
+# 用于定义c类型 对象
 FFI_main = None
+# 用于调用c函数
 FFI_lib = None
 pyhelper_logging_callback = None
 
 # Hepler invoked from C errorf() code to log errors
 def logging_callback(msg):
     logging.error(FFI_main.string(msg))
+    # logging.debug(FFI_main.string(msg))
 
 # Return the Foreign Function Interface api to the caller
 def get_ffi():
@@ -283,7 +354,6 @@ def get_ffi():
         FFI_lib.set_python_logging_callback(pyhelper_logging_callback)
     return FFI_main, FFI_lib
 
-
 ######################################################################
 # hub-ctrl hub power controller
 ######################################################################
@@ -298,6 +368,7 @@ def run_hub_ctrl(enable_power):
     srcdir = os.path.dirname(os.path.realpath(__file__))
     hubdir = os.path.join(srcdir, HC_SOURCE_DIR)
     srcfiles = get_abs_files(hubdir, HC_SOURCE_FILES)
+    # print(srcfiles)
     destlib = get_abs_files(hubdir, [HC_TARGET])[0]
     if check_build_code(srcfiles, destlib):
         logging.info("Building C code module %s", HC_TARGET)

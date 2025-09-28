@@ -212,6 +212,7 @@ def lookup_tmc_uart_bitbang(config, max_addr):
 class MCU_TMC_uart:
     def __init__(self, config, name_to_reg, fields, max_addr=0):
         self.printer = config.get_printer()
+        self.gcode = self.printer.lookup_object('gcode')
         self.name = config.get_name().split()[-1]
         self.name_to_reg = name_to_reg
         self.fields = fields
@@ -223,10 +224,12 @@ class MCU_TMC_uart:
         return self.fields
     def _do_get_register(self, reg_name):
         reg = self.name_to_reg[reg_name]
+        # self.gcode.respond_info("  reg_name:" + str(reg_name))
         if self.printer.get_start_args().get('debugoutput') is not None:
             return 0
         for retry in range(5):
             val = self.mcu_uart.reg_read(self.instance_id, self.addr, reg)
+            # self.gcode.respond_info("self.instance_id:" + str(self.instance_id) + "  self.addr:" + str(self.addr)  + "  reg:" + str(reg) + "  val:" + str(val))
             if val is not None:
                 return val
         raise self.printer.command_error(
@@ -248,5 +251,13 @@ class MCU_TMC_uart:
                 self.ifcnt = self._do_get_register("IFCNT")
                 if self.ifcnt == (ifcnt + 1) & 0xff:
                     return
+        raise self.printer.command_error("""{"code":"key570", "msg":"Unable to write tmc uart '%s' register %s"}""" % (self.name, reg_name))
+    def test_get_register(self, reg):
+        for retry in range(5):
+            val = self.mcu_uart.reg_read(self.instance_id, self.addr, reg)
+            # self.gcode.respond_info("self.instance_id:" + str(self.instance_id) + "  self.addr:" + str(self.addr)  + "  reg:" + str(reg) + "  val:" + str(val))
+            if val is not None:
+                return val
         raise self.printer.command_error(
-            "Unable to write tmc uart '%s' register %s" % (self.name, reg_name))
+            "Unable to read tmc uart register %s" % (reg))
+        pass

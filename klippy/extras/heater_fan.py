@@ -18,6 +18,14 @@ class PrinterHeaterFan:
         self.fan = fan.Fan(config, default_shutdown_speed=1.)
         self.fan_speed = config.getfloat("fan_speed", 1., minval=0., maxval=1.)
         self.last_speed = 0.
+        # 解析温度-速度映射（如果存在）
+        temp_speed_str = config.get("temp_speed_map", None)
+        self.temp_speed_map = None
+        if temp_speed_str:
+            self.temp_speed_map = {}
+            for pair in temp_speed_str.split(','):
+                temp, speed = pair.split(':')
+                self.temp_speed_map[float(temp)] = float(speed)
     def handle_ready(self):
         pheaters = self.printer.lookup_object('heaters')
         self.heaters = [pheaters.lookup_heater(n) for n in self.heater_names]
@@ -27,10 +35,26 @@ class PrinterHeaterFan:
         return self.fan.get_status(eventtime)
     def callback(self, eventtime):
         speed = 0.
-        for heater in self.heaters:
-            current_temp, target_temp = heater.get_temp(eventtime)
-            if target_temp or current_temp > self.heater_temp:
-                speed = self.fan_speed
+        if self.temp_speed_map:
+            max_temp = 0
+            for heater in self.heaters:
+                current_temp, target_temp = heater.get_temp(eventtime)
+                if target_temp or current_temp > self.heater_temp:
+                    speed = min(self.temp_speed_map.values())
+                    if current_temp > max_temp:
+                        max_temp = current_temp
+
+            # 根据最大温度查找对应的风扇速度
+            for temp in sorted(self.temp_speed_map.keys(), reverse=True):
+                if max_temp >= temp:
+                    speed = self.temp_speed_map[temp]
+                    break
+        else:
+            # 保持原来的逻辑
+            for heater in self.heaters:
+                current_temp, target_temp = heater.get_temp(eventtime)
+                if target_temp or current_temp > self.heater_temp:
+                    speed = self.fan_speed
         if speed != self.last_speed:
             self.last_speed = speed
             curtime = self.printer.get_reactor().monotonic()

@@ -20,16 +20,42 @@ class PrinterADCtoTemperature:
     def __init__(self, config, adc_convert):
         self.adc_convert = adc_convert
         ppins = config.get_printer().lookup_object('pins')
+        self.gcode = config.get_printer().lookup_object('gcode')
         self.mcu_adc = ppins.setup_pin('adc', config.get('sensor_pin'))
         self.mcu_adc.setup_adc_callback(REPORT_TIME, self.adc_callback)
         query_adc = config.get_printer().load_object(config, 'query_adc')
         query_adc.register_adc(config.get_name(), self.mcu_adc)
+        self.temp_offset_flag = config.getboolean('temp_offset_flag', default=False)
+        self.adc_temp_list = config.getfloatlist('adc_temp_list', sep=',',default=(25, 100, 180, 200, 220, 300), count=6) # ADC采样温度
+        self.actual_temp_list = config.getfloatlist('actual_temp_list', sep=',',default=(25, 100, 180, 200, 220, 300), count=6) # 实际温度
+        self.k_slope = [0,0,0,0,0,0]
+        for i in range(0,5):
+            self.k_slope[i] = ((self.actual_temp_list[i + 1] - self.actual_temp_list[i])/(self.adc_temp_list[i + 1] - self.adc_temp_list[i]))
+            pass
     def setup_callback(self, temperature_callback):
         self.temperature_callback = temperature_callback
     def get_report_time_delta(self):
         return REPORT_TIME
     def adc_callback(self, read_time, read_value):
-        temp = self.adc_convert.calc_temp(read_value)
+        if self.temp_offset_flag == True:
+            adc_temp = self.adc_convert.calc_temp(read_value)
+            if (adc_temp > self.adc_temp_list[0]) & (adc_temp < self.adc_temp_list[1]):
+                actual_temp = (adc_temp - self.adc_temp_list[0]) *self.k_slope[0] + self.actual_temp_list[0]
+            elif (adc_temp >= self.adc_temp_list[1]) & (adc_temp < self.adc_temp_list[2]):
+                actual_temp = (adc_temp - self.adc_temp_list[1]) *self.k_slope[1] + self.actual_temp_list[1]
+            elif (adc_temp >= self.adc_temp_list[2]) & (adc_temp < self.adc_temp_list[3]):
+                actual_temp = (adc_temp - self.adc_temp_list[2]) *self.k_slope[2] + self.actual_temp_list[2]
+            elif (adc_temp >= self.adc_temp_list[3]) & (adc_temp < self.adc_temp_list[4]):
+                actual_temp = (adc_temp - self.adc_temp_list[3]) *self.k_slope[3] + self.actual_temp_list[3]
+            elif adc_temp >= self.adc_temp_list[4]:
+                actual_temp = (adc_temp - self.adc_temp_list[4]) * self.k_slope[4] + self.actual_temp_list[4]
+            elif adc_temp < self.adc_temp_list[0]:
+                actual_temp = self.adc_convert.calc_temp(read_value)
+            # self.gcode.respond_info("adc_temp:%d,actual_temp:%d"%(adc_temp,actual_temp))
+            temp = actual_temp
+        else:
+            temp = self.adc_convert.calc_temp(read_value)
+
         self.temperature_callback(read_time + SAMPLE_COUNT * SAMPLE_TIME, temp)
     def setup_minmax(self, min_temp, max_temp):
         adc_range = [self.adc_convert.calc_adc(t) for t in [min_temp, max_temp]]
@@ -54,7 +80,7 @@ class LinearInterpolate:
                 last_value = value
                 continue
             if key <= last_key:
-                raise ValueError("duplicate value")
+                raise ValueError("""{"code":"key26", "msg":"duplicate value", "values": []}""")
             gain = (value - last_value) / (key - last_key)
             offset = last_value - last_key * gain
             if self.slopes and self.slopes[-1] == (gain, offset):
@@ -64,7 +90,7 @@ class LinearInterpolate:
             self.keys.append(key)
             self.slopes.append((gain, offset))
         if not self.keys:
-            raise ValueError("need at least two samples")
+            raise ValueError("""{"code":"key27", "msg":"need at least two samples", "values": []}""")
         self.keys.append(9999999999999.)
         self.slopes.append(self.slopes[-1])
     def interpolate(self, key):
@@ -102,8 +128,8 @@ class LinearVoltage:
         try:
             li = LinearInterpolate(samples)
         except ValueError as e:
-            raise config.error("adc_temperature %s in heater %s" % (
-                str(e), config.get_name()))
+            raise config.error("""{"code":"key28", "msg":"adc_temperature %s in heater %s", "values": ["%s", "%s"]}""" % (
+                str(e), config.get_name(), str(e), config.get_name()))
         self.calc_temp = li.interpolate
         self.calc_adc = li.reverse_interpolate
 
@@ -134,8 +160,8 @@ class LinearResistance:
         try:
             self.li = LinearInterpolate([(r, t) for t, r in samples])
         except ValueError as e:
-            raise config.error("adc_temperature %s in heater %s" % (
-                str(e), config.get_name()))
+            raise config.error("""{"code":"key28", "msg":"adc_temperature %s in heater %s", "values": ["%s", "%s"]}""" % (
+                str(e), config.get_name(), str(e), config.get_name()))
     def calc_temp(self, adc):
         # Calculate temperature from adc
         adc = max(.00001, min(.99999, adc))
