@@ -1,3 +1,5 @@
+# GPL-3.0 Compliance: Source code request for compiled .so modules - see Pull Request
+
 Welcome to the Klipper project!
 
 [![Klipper](docs/img/klipper-logo-small.png)](https://www.klipper3d.org/)
