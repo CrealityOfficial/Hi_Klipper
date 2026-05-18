@@ -1,4 +1,4 @@
-
+# GPL-3.0 Compliance: Source code request for compiled .so modules - see Pull Request
 
 Welcome to the Klipper project!
 
